@@ -39,8 +39,30 @@ def agents():
 
 @app.post("/api/reset")
 def reset():
+    """Clear the conversation (long-term memory facts are kept)."""
     global _chat
+    get_chat().memory.clear_messages()
     _chat = None
+    return {"ok": True}
+
+
+@app.get("/api/history")
+def history():
+    return get_chat().history
+
+
+@app.get("/api/memories")
+def memories():
+    return get_chat().memory.get_facts()
+
+
+class FactDelete(BaseModel):
+    fact: str
+
+
+@app.post("/api/memories/delete")
+def delete_memory(req: FactDelete):
+    get_chat().memory.delete_fact(req.fact)
     return {"ok": True}
 
 

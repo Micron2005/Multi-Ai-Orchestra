@@ -52,6 +52,8 @@
 <aside id="sidebar">
   <h2>Agents</h2>
   <div id="agent-list">Loading…</div>
+  <h2>Memory <button id="clear-chat" style="float:right;font-size:.7rem;padding:.15rem .5rem;background:#232838">New chat</button></h2>
+  <div id="memories" style="padding:0 1rem .6rem;border-bottom:1px solid #232838;font-size:.8rem;color:#c9cdd6;max-height:150px;overflow-y:auto"></div>
   <h2>Activity</h2>
   <div id="activity"></div>
 </aside>
@@ -93,6 +95,33 @@ fetch('/api/agents').then(r => r.json()).then(list => {
     agentDots[a.name] = document.getElementById('dot-' + a.name);
   }
 });
+
+function loadMemories() {
+  fetch('/api/memories').then(r => r.json()).then(facts => {
+    const el = document.getElementById('memories');
+    el.innerHTML = '';
+    if (!facts.length) { el.textContent = '(nothing remembered yet)'; return; }
+    for (const f of facts) {
+      const d = document.createElement('div');
+      d.style.padding = '.15rem 0'; d.style.cursor = 'pointer'; d.title = 'Click to forget';
+      d.textContent = '• ' + f;
+      d.onclick = () => fetch('/api/memories/delete', { method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ fact: f }) }).then(loadMemories);
+      el.appendChild(d);
+    }
+  });
+}
+loadMemories();
+
+fetch('/api/history').then(r => r.json()).then(msgs => {
+  for (const m of msgs) addMsg(m.role, m.content);
+});
+
+document.getElementById('clear-chat').onclick = () => {
+  if (!confirm('Start a new chat? (memories are kept)')) return;
+  fetch('/api/reset', { method: 'POST' }).then(() => { chat.innerHTML = ''; activity.innerHTML = ''; });
+};
 
 function setBusy(name, state) {  // state: 'busy' | 'ok' | ''
   const dot = agentDots[name];
@@ -204,6 +233,7 @@ async function send() {
           addActivity('work', e.subtask.agent, 'Done. ' + e.output.slice(0, 200) + extra);
         }
         else if (e.type === 'review_done') addActivity('review', e.reviewer, 'Reviewed subtask ' + e.subtask.id);
+        else if (e.type === 'memory') { addActivity('repo', 'memory', 'Remembered: ' + e.facts.join('; ')); loadMemories(); }
         else if (e.type === 'final') finalText = e.output;
         else if (e.type === 'error') { addActivity('error', 'error', e.message); finalText = '⚠️ ' + e.message; }
       }
