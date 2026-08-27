@@ -1,0 +1,7 @@
+openai
+anthropic
+fastapi
+uvicorn
+httpx
+pydantic
+python-dotenv

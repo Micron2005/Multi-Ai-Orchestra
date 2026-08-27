@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Agent Orchestra</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6e6e6; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  #agents { color: #9aa0aa; font-size: .9rem; margin-bottom: 1rem; }
+  textarea { width: 100%; height: 90px; background: #171a23; color: #e6e6e6; border: 1px solid #2a2f3d; border-radius: 8px; padding: .6rem; font-size: 1rem; }
+  button { margin-top: .5rem; background: #4f6ef7; color: white; border: 0; border-radius: 8px; padding: .55rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  .event { border-left: 3px solid #2a2f3d; margin: .8rem 0; padding: .4rem .8rem; white-space: pre-wrap; }
+  .plan { border-color: #f7c94f; } .work { border-color: #4f6ef7; } .review { border-color: #9a4ff7; }
+  .final { border-color: #4ff78a; background: #12201a; } .error { border-color: #f74f4f; }
+  .tag { font-weight: 600; font-size: .8rem; text-transform: uppercase; color: #9aa0aa; }
+</style>
+</head>
+<body>
+<h1>🎻 Agent Orchestra</h1>
+<div id="agents">Loading agents…</div>
+<textarea id="task" placeholder="Describe the task you want the agents to split up…"></textarea>
+<label style="font-size:.9rem"><input type="checkbox" id="review" checked /> Cross-review each other's work</label><br/>
+<button id="go">Run</button>
+<div id="log"></div>
+<script>
+const log = document.getElementById('log');
+fetch('/api/agents').then(r => r.json()).then(a => {
+  document.getElementById('agents').textContent =
+    a.length ? 'Agents: ' + a.map(x => x.name).join(', ') : 'No agents configured — set API keys in .env';
+});
+function add(cls, tag, text) {
+  const d = document.createElement('div');
+  d.className = 'event ' + cls;
+  d.innerHTML = '<div class="tag">' + tag + '</div>';
+  d.append(text);
+  log.appendChild(d);
+  d.scrollIntoView({behavior:'smooth'});
+}
+document.getElementById('go').onclick = async () => {
+  const btn = document.getElementById('go');
+  btn.disabled = true; log.innerHTML = '';
+  const resp = await fetch('/api/run', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({task: document.getElementById('task').value,
+                          review: document.getElementById('review').checked})
+  });
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (!line.startsWith('data: ')) continue;
+      const e = JSON.parse(line.slice(6));
+      if (e.type === 'plan') add('plan', 'Plan (' + e.controller + ')',
+        e.plan.map(s => `[${s.id}] ${s.agent}: ${s.task}`).join('\n'));
+      else if (e.type === 'subtask_start') add('work', e.subtask.agent + ' started', e.subtask.task);
+      else if (e.type === 'subtask_done') add('work', e.subtask.agent + ' done',
+        e.output + (e.meta && e.meta.session_url ? '\n\nSession: ' + e.meta.session_url : ''));
+      else if (e.type === 'review_done') add('review', 'Review by ' + e.reviewer, e.review);
+      else if (e.type === 'final') add('final', 'Final answer', e.output);
+      else if (e.type === 'error') add('error', 'Error', e.message);
+    }
+  }
+  btn.disabled = false;
+};
+</script>
+</body>
+</html>
