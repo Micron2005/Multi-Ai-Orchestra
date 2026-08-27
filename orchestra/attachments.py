@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import re
 import subprocess
 import tempfile
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,11 +62,47 @@ def from_upload(name: str, content: bytes, mime: str) -> Attachment:
     if mime in IMAGE_MIMES:
         return Attachment(kind="image", name=name, mime=mime,
                           data_b64=base64.b64encode(content).decode())
+    if name.lower().endswith(".zip") or mime in ("application/zip", "application/x-zip-compressed"):
+        return _from_zip(name, content)
     try:
         text = content.decode("utf-8", errors="replace")[:MAX_FILE_CHARS]
     except Exception:  # noqa: BLE001
         text = f"(binary file, {len(content)} bytes — content not shown)"
     return Attachment(kind="file", name=name, mime=mime, text=text)
+
+
+def _from_zip(name: str, content: bytes) -> Attachment:
+    """Extract a zip archive and build a size-capped context pack of its contents."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "zip"
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                zf.extractall(dest)
+            return Attachment(kind="file", name=name, mime="application/zip",
+                              text=_context_pack(dest))
+    except (zipfile.BadZipFile, OSError) as e:
+        return Attachment(kind="file", name=name, mime="application/zip",
+                          text=f"(failed to extract zip: {e})")
+
+
+def _context_pack(dest: Path, max_chars: int = MAX_REPO_CHARS) -> str:
+    """File tree plus size-capped text contents of a directory."""
+    files = sorted(p for p in dest.rglob("*")
+                   if p.is_file() and ".git" not in p.parts)
+    tree = "\n".join(str(p.relative_to(dest)) for p in files[:400])
+    parts = [f"File tree:\n{tree}"]
+    budget = max_chars
+    for p in files:
+        if budget <= 0:
+            break
+        if p.suffix.lower() in TEXT_EXTENSIONS or p.name.lower().startswith("readme"):
+            try:
+                text = p.read_text(errors="replace")[: min(8000, budget)]
+            except OSError:
+                continue
+            parts.append(f"--- {p.relative_to(dest)} ---\n{text}")
+            budget -= len(text)
+    return "\n\n".join(parts)
 
 
 def from_repo_url(url: str) -> Attachment:
@@ -91,22 +129,7 @@ def from_repo_url(url: str) -> Attachment:
                     " (if this is a private repo, set GITHUB_TOKEN in .env)")
             return Attachment(kind="repo", name=name, url=url,
                               text=f"(failed to clone repo: {err[:300]}{hint})")
-        files = sorted(p for p in dest.rglob("*")
-                       if p.is_file() and ".git" not in p.parts)
-        tree = "\n".join(str(p.relative_to(dest)) for p in files[:400])
-        parts = [f"File tree:\n{tree}"]
-        budget = MAX_REPO_CHARS
-        for p in files:
-            if budget <= 0:
-                break
-            if p.suffix.lower() in TEXT_EXTENSIONS or p.name.lower().startswith("readme"):
-                try:
-                    text = p.read_text(errors="replace")[: min(8000, budget)]
-                except OSError:
-                    continue
-                parts.append(f"--- {p.relative_to(dest)} ---\n{text}")
-                budget -= len(text)
-        return Attachment(kind="repo", name=name, url=url, text="\n\n".join(parts))
+        return Attachment(kind="repo", name=name, url=url, text=_context_pack(dest))
 
 
 def extract_repo_urls(text: str) -> list[str]:
