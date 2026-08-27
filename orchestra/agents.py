@@ -125,7 +125,8 @@ class DevinAgent(BaseAgent):
                 headers=headers,
                 json={"prompt": full_prompt, "idempotent": False},
             )
-            r.raise_for_status()
+            if r.status_code >= 400:
+                raise RuntimeError(f"Devin API {r.status_code}: {r.text[:300]}")
             session = r.json()
             session_id = session["session_id"]
             url = session.get("url", "")

@@ -106,10 +106,17 @@ class ChatSession:
                     cb: EventCallback | None) -> AgentResult:
         agent = self.orch.agents[subtask["agent"]]
         await self.orch._emit(cb, {"type": "subtask_start", "subtask": subtask})
-        att_text = attachments.text_context()
         prompt = subtask["task"]
-        if att_text:
-            prompt = f"{prompt}\n\nAttached context:\n{att_text}"
+        if agent.name == "devin":
+            # Devin clones repos itself; only pass uploaded file text, size-capped.
+            file_text = "\n\n".join(f"--- Uploaded file: {a.name} ---\n{a.text}"
+                                    for a in attachments.items if a.kind == "file")
+            if file_text:
+                prompt = f"{prompt}\n\nAttached context:\n{file_text[:20000]}"
+        else:
+            att_text = attachments.text_context()
+            if att_text:
+                prompt = f"{prompt}\n\nAttached context:\n{att_text}"
         try:
             result = await agent.run(prompt, attachments=attachments)
         except Exception as e:  # noqa: BLE001
