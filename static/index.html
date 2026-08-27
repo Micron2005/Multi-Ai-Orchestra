@@ -2,74 +2,224 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Agent Orchestra</title>
 <style>
   :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6e6e6; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
-  h1 { font-size: 1.4rem; }
-  #agents { color: #9aa0aa; font-size: .9rem; margin-bottom: 1rem; }
-  textarea { width: 100%; height: 90px; background: #171a23; color: #e6e6e6; border: 1px solid #2a2f3d; border-radius: 8px; padding: .6rem; font-size: 1rem; }
-  button { margin-top: .5rem; background: #4f6ef7; color: white; border: 0; border-radius: 8px; padding: .55rem 1.2rem; font-size: 1rem; cursor: pointer; }
-  button:disabled { opacity: .5; }
-  .event { border-left: 3px solid #2a2f3d; margin: .8rem 0; padding: .4rem .8rem; white-space: pre-wrap; }
-  .plan { border-color: #f7c94f; } .work { border-color: #4f6ef7; } .review { border-color: #9a4ff7; }
-  .final { border-color: #4ff78a; background: #12201a; } .error { border-color: #f74f4f; }
-  .tag { font-weight: 600; font-size: .8rem; text-transform: uppercase; color: #9aa0aa; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6e6e6; margin: 0; height: 100vh; display: flex; }
+
+  /* Left sidebar: agent activity */
+  #sidebar { width: 300px; min-width: 300px; background: #12151d; border-right: 1px solid #232838; display: flex; flex-direction: column; }
+  #sidebar h2 { font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: #9aa0aa; padding: 1rem 1rem .3rem; margin: 0; }
+  #agent-list { padding: 0 1rem .6rem; border-bottom: 1px solid #232838; }
+  .agent-chip { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; font-size: .9rem; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #3a4152; }
+  .dot.busy { background: #f7c94f; animation: pulse 1s infinite; }
+  .dot.ok { background: #4ff78a; }
+  @keyframes pulse { 50% { opacity: .4; } }
+  #activity { flex: 1; overflow-y: auto; padding: .6rem 1rem; font-size: .82rem; }
+  .act { border-left: 2px solid #2a2f3d; padding: .3rem .6rem; margin-bottom: .5rem; color: #c9cdd6; white-space: pre-wrap; word-break: break-word; }
+  .act .who { font-weight: 600; color: #e6e6e6; }
+  .act.plan { border-color: #f7c94f; } .act.work { border-color: #4f6ef7; }
+  .act.review { border-color: #9a4ff7; } .act.repo { border-color: #4ff7d0; }
+  .act.error { border-color: #f74f4f; }
+  .act a { color: #7ea0ff; }
+
+  /* Chat area */
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #chat { flex: 1; overflow-y: auto; padding: 1.2rem 8%; }
+  .msg { max-width: 100%; margin-bottom: 1rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { background: #1c2230; border-radius: 12px; padding: .7rem 1rem; margin-left: 15%; }
+  .msg.assistant { padding: .2rem 0; }
+  .msg .label { font-size: .75rem; color: #9aa0aa; margin-bottom: .2rem; }
+  .msg img.thumb { max-height: 120px; border-radius: 8px; margin: .3rem .3rem 0 0; }
+  .filetag { display: inline-block; background: #232838; border-radius: 6px; padding: .15rem .5rem; font-size: .8rem; margin: .2rem .3rem 0 0; }
+  .typing { color: #9aa0aa; font-style: italic; }
+
+  /* Composer */
+  #composer { border-top: 1px solid #232838; padding: .8rem 8%; background: #12151d; }
+  #attach-preview { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .4rem; }
+  #row { display: flex; gap: .5rem; align-items: flex-end; }
+  textarea { flex: 1; background: #171a23; color: #e6e6e6; border: 1px solid #2a2f3d; border-radius: 10px; padding: .6rem .8rem; font-size: 1rem; resize: none; height: 52px; font-family: inherit; }
+  button { background: #4f6ef7; color: white; border: 0; border-radius: 10px; padding: .6rem 1rem; font-size: 1rem; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #attach-btn { background: #232838; }
+  #hint { font-size: .75rem; color: #6b7280; margin-top: .35rem; }
 </style>
 </head>
 <body>
-<h1>🎻 Agent Orchestra</h1>
-<div id="agents">Loading agents…</div>
-<textarea id="task" placeholder="Describe the task you want the agents to split up…"></textarea>
-<label style="font-size:.9rem"><input type="checkbox" id="review" checked /> Cross-review each other's work</label><br/>
-<button id="go">Run</button>
-<div id="log"></div>
+<aside id="sidebar">
+  <h2>Agents</h2>
+  <div id="agent-list">Loading…</div>
+  <h2>Activity</h2>
+  <div id="activity"></div>
+</aside>
+
+<div id="main">
+  <div id="chat"></div>
+  <div id="composer">
+    <div id="attach-preview"></div>
+    <div id="row">
+      <button id="attach-btn" title="Attach images or files">📎</button>
+      <input type="file" id="file-input" multiple hidden />
+      <textarea id="input" placeholder="Message Orchestra… (paste a GitHub repo URL to attach the repo)"></textarea>
+      <button id="send">Send</button>
+    </div>
+    <div id="hint">Enter to send · Shift+Enter for newline · paste a github.com/owner/repo URL to give agents the repo</div>
+  </div>
+</div>
+
 <script>
-const log = document.getElementById('log');
-fetch('/api/agents').then(r => r.json()).then(a => {
-  document.getElementById('agents').textContent =
-    a.length ? 'Agents: ' + a.map(x => x.name).join(', ') : 'No agents configured — set API keys in .env';
-});
-function add(cls, tag, text) {
-  const d = document.createElement('div');
-  d.className = 'event ' + cls;
-  d.innerHTML = '<div class="tag">' + tag + '</div>';
-  d.append(text);
-  log.appendChild(d);
-  d.scrollIntoView({behavior:'smooth'});
-}
-document.getElementById('go').onclick = async () => {
-  const btn = document.getElementById('go');
-  btn.disabled = true; log.innerHTML = '';
-  const resp = await fetch('/api/run', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({task: document.getElementById('task').value,
-                          review: document.getElementById('review').checked})
-  });
-  const reader = resp.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, {stream: true});
-    let i;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const line = buf.slice(0, i); buf = buf.slice(i + 2);
-      if (!line.startsWith('data: ')) continue;
-      const e = JSON.parse(line.slice(6));
-      if (e.type === 'plan') add('plan', 'Plan (' + e.controller + ')',
-        e.plan.map(s => `[${s.id}] ${s.agent}: ${s.task}`).join('\n'));
-      else if (e.type === 'subtask_start') add('work', e.subtask.agent + ' started', e.subtask.task);
-      else if (e.type === 'subtask_done') add('work', e.subtask.agent + ' done',
-        e.output + (e.meta && e.meta.session_url ? '\n\nSession: ' + e.meta.session_url : ''));
-      else if (e.type === 'review_done') add('review', 'Review by ' + e.reviewer, e.review);
-      else if (e.type === 'final') add('final', 'Final answer', e.output);
-      else if (e.type === 'error') add('error', 'Error', e.message);
-    }
+const chat = document.getElementById('chat');
+const activity = document.getElementById('activity');
+const input = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const fileInput = document.getElementById('file-input');
+const attachPreview = document.getElementById('attach-preview');
+let pendingFiles = [];
+const agentDots = {};
+
+fetch('/api/agents').then(r => r.json()).then(list => {
+  const el = document.getElementById('agent-list');
+  el.innerHTML = '';
+  if (!list.length) { el.textContent = 'No agents — set API keys in .env'; return; }
+  for (const a of list) {
+    const d = document.createElement('div');
+    d.className = 'agent-chip';
+    d.innerHTML = `<span class="dot" id="dot-${a.name}"></span><span>${a.name}</span>`;
+    d.title = a.description;
+    el.appendChild(d);
+    agentDots[a.name] = document.getElementById('dot-' + a.name);
   }
-  btn.disabled = false;
+});
+
+function setBusy(name, state) {  // state: 'busy' | 'ok' | ''
+  const dot = agentDots[name];
+  if (dot) dot.className = 'dot ' + state;
+}
+
+function addActivity(cls, who, text) {
+  const d = document.createElement('div');
+  d.className = 'act ' + cls;
+  const w = document.createElement('div'); w.className = 'who'; w.textContent = who;
+  d.appendChild(w);
+  d.append(text.length > 400 ? text.slice(0, 400) + '…' : text);
+  activity.appendChild(d);
+  activity.scrollTop = activity.scrollHeight;
+}
+
+function addMsg(role, text, atts) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  if (role === 'assistant') {
+    const l = document.createElement('div'); l.className = 'label'; l.textContent = 'Orchestra';
+    d.appendChild(l);
+  }
+  d.append(text);
+  if (atts) {
+    const wrap = document.createElement('div');
+    for (const f of atts) {
+      if (f.type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.className = 'thumb';
+        img.src = URL.createObjectURL(f);
+        wrap.appendChild(img);
+      } else {
+        const t = document.createElement('span');
+        t.className = 'filetag'; t.textContent = '📄 ' + f.name;
+        wrap.appendChild(t);
+      }
+    }
+    d.appendChild(wrap);
+  }
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+
+document.getElementById('attach-btn').onclick = () => fileInput.click();
+fileInput.onchange = () => {
+  pendingFiles.push(...fileInput.files);
+  fileInput.value = '';
+  renderPreview();
 };
+function renderPreview() {
+  attachPreview.innerHTML = '';
+  pendingFiles.forEach((f, i) => {
+    const t = document.createElement('span');
+    t.className = 'filetag';
+    t.textContent = (f.type.startsWith('image/') ? '🖼 ' : '📄 ') + f.name + ' ✕';
+    t.style.cursor = 'pointer';
+    t.onclick = () => { pendingFiles.splice(i, 1); renderPreview(); };
+    attachPreview.appendChild(t);
+  });
+}
+
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+sendBtn.onclick = send;
+
+async function send() {
+  const text = input.value.trim();
+  if (!text && !pendingFiles.length) return;
+  const files = pendingFiles; pendingFiles = []; renderPreview();
+  input.value = '';
+  sendBtn.disabled = true;
+  addMsg('user', text, files);
+  const typing = addMsg('assistant', '');
+  typing.classList.add('typing');
+  typing.append('thinking…');
+
+  const form = new FormData();
+  form.append('message', text);
+  for (const f of files) form.append('files', f);
+
+  try {
+    const resp = await fetch('/api/chat', { method: 'POST', body: form });
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '', finalText = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (!line.startsWith('data: ')) continue;
+        const e = JSON.parse(line.slice(6));
+        if (e.type === 'repo_fetch') addActivity('repo', 'repo', 'Fetching ' + e.url);
+        else if (e.type === 'plan') {
+          addActivity('plan', e.controller + ' (controller)',
+            e.plan.map(s => `→ ${s.agent}: ${s.task}`).join('\n'));
+          typing.lastChild.textContent = 'agents working…';
+        }
+        else if (e.type === 'direct_reply') addActivity('plan', e.controller + ' (controller)', 'Replying directly');
+        else if (e.type === 'subtask_start') { setBusy(e.subtask.agent, 'busy'); addActivity('work', e.subtask.agent, 'Started: ' + e.subtask.task); }
+        else if (e.type === 'subtask_done') {
+          setBusy(e.subtask.agent, 'ok');
+          let extra = e.meta && e.meta.session_url ? '\nSession: ' + e.meta.session_url : '';
+          addActivity('work', e.subtask.agent, 'Done. ' + e.output.slice(0, 200) + extra);
+        }
+        else if (e.type === 'review_done') addActivity('review', e.reviewer, 'Reviewed subtask ' + e.subtask.id);
+        else if (e.type === 'final') finalText = e.output;
+        else if (e.type === 'error') { addActivity('error', 'error', e.message); finalText = '⚠️ ' + e.message; }
+      }
+    }
+    typing.classList.remove('typing');
+    typing.lastChild.remove();
+    typing.append(finalText ?? '(no response)');
+  } catch (err) {
+    typing.classList.remove('typing');
+    typing.lastChild.textContent = '⚠️ ' + err.message;
+  } finally {
+    Object.keys(agentDots).forEach(n => setBusy(n, ''));
+    sendBtn.disabled = false;
+    chat.scrollTop = chat.scrollHeight;
+  }
+}
 </script>
 </body>
 </html>

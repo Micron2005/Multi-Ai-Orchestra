@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from .attachments import AttachmentBundle
+
 
 @dataclass
 class AgentResult:
@@ -19,7 +21,8 @@ class BaseAgent:
     name: str = "base"
     description: str = ""
 
-    async def run(self, prompt: str, system: str | None = None) -> AgentResult:
+    async def run(self, prompt: str, system: str | None = None,
+                  attachments: AttachmentBundle | None = None) -> AgentResult:
         raise NotImplementedError
 
     @property
@@ -39,14 +42,21 @@ class OpenAIAgent(BaseAgent):
     def available(self) -> bool:
         return bool(self._key)
 
-    async def run(self, prompt: str, system: str | None = None) -> AgentResult:
+    async def run(self, prompt: str, system: str | None = None,
+                  attachments: AttachmentBundle | None = None) -> AgentResult:
         from openai import AsyncOpenAI
 
         client = AsyncOpenAI(api_key=self._key)
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
+        content: list | str = prompt
+        if attachments and attachments.images:
+            content = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url",
+                 "image_url": {"url": f"data:{img.mime};base64,{img.data_b64}"}}
+                for img in attachments.images]
+        messages.append({"role": "user", "content": content})
         resp = await client.chat.completions.create(model=self.model, messages=messages)
         return AgentResult(agent=self.name, output=resp.choices[0].message.content or "")
 
@@ -63,14 +73,22 @@ class AnthropicAgent(BaseAgent):
     def available(self) -> bool:
         return bool(self._key)
 
-    async def run(self, prompt: str, system: str | None = None) -> AgentResult:
+    async def run(self, prompt: str, system: str | None = None,
+                  attachments: AttachmentBundle | None = None) -> AgentResult:
         from anthropic import AsyncAnthropic
 
         client = AsyncAnthropic(api_key=self._key)
+        content: list | str = prompt
+        if attachments and attachments.images:
+            content = [{"type": "text", "text": prompt}] + [
+                {"type": "image",
+                 "source": {"type": "base64", "media_type": img.mime,
+                            "data": img.data_b64}}
+                for img in attachments.images]
         kwargs: dict = dict(
             model=self.model,
             max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": content}],
         )
         if system:
             kwargs["system"] = system
@@ -94,9 +112,13 @@ class DevinAgent(BaseAgent):
     def available(self) -> bool:
         return bool(self._key)
 
-    async def run(self, prompt: str, system: str | None = None) -> AgentResult:
+    async def run(self, prompt: str, system: str | None = None,
+                  attachments: AttachmentBundle | None = None) -> AgentResult:
         headers = {"Authorization": f"Bearer {self._key}"}
         full_prompt = (f"{system}\n\n{prompt}" if system else prompt)
+        if attachments and attachments.repos:
+            urls = ", ".join(a.url for a in attachments.repos)
+            full_prompt += f"\n\nWork in this repository: {urls}"
         async with httpx.AsyncClient(timeout=60) as client:
             r = await client.post(
                 f"{self.base}/sessions",
