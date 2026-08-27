@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import subprocess
 import tempfile
@@ -67,18 +68,29 @@ def from_upload(name: str, content: bytes, mime: str) -> Attachment:
 
 
 def from_repo_url(url: str) -> Attachment:
-    """Shallow-clone a public GitHub repo and build a size-capped context pack."""
+    """Shallow-clone a GitHub repo and build a size-capped context pack.
+
+    Set GITHUB_TOKEN in the environment to enable access to private repos.
+    """
     url = url if url.endswith(".git") else url + ".git"
     name = url.rstrip("/").split("/")[-1].removesuffix(".git")
+    clone_url = url
+    token = os.getenv("GITHUB_TOKEN")
+    if token and url.startswith("https://github.com/"):
+        clone_url = url.replace("https://", f"https://x-access-token:{token}@", 1)
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / name
         try:
-            subprocess.run(["git", "clone", "--depth", "1", url, str(dest)],
+            subprocess.run(["git", "clone", "--depth", "1", clone_url, str(dest)],
                            capture_output=True, timeout=120, check=True)
         except subprocess.SubprocessError as e:
-            err = getattr(e, "stderr", b"") or b""
+            err = (getattr(e, "stderr", b"") or b"").decode(errors="replace")
+            if token:
+                err = err.replace(token, "***")
+            hint = ("" if token else
+                    " (if this is a private repo, set GITHUB_TOKEN in .env)")
             return Attachment(kind="repo", name=name, url=url,
-                              text=f"(failed to clone repo: {err.decode(errors='replace')[:300]})")
+                              text=f"(failed to clone repo: {err[:300]}{hint})")
         files = sorted(p for p in dest.rglob("*")
                        if p.is_file() and ".git" not in p.parts)
         tree = "\n".join(str(p.relative_to(dest)) for p in files[:400])
